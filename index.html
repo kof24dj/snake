@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<title>🐍 貪食蛇 VS 氣功怪獸 (挑戰版)</title>
+<style>
+    /* 頁面整體樣式 */
+    body {
+        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        text-align: center;
+        background-color: #f4f4f4;
+        user-select: none;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding-top: 30px;
+    }
+    h2 { margin-bottom: 5px; color: #333; }
+    p { font-size: 16px; color: #555; margin-bottom: 20px; background: #fff; padding: 10px 20px; border-radius: 10px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+
+    /* 遊戲畫布樣式 */
+    canvas {
+        background-color: #222;
+        border: 4px solid #999; /* 未聚焦時灰色 */
+        box-shadow: 0px 4px 10px rgba(0,0,0,0.3);
+        border-radius: 4px;
+        outline: none;
+        image-rendering: pixelated; /* 保持像素清晰風格 */
+        cursor: pointer;
+        /* 確保在手機上不會太小 */
+        max-width: 95%;
+        height: auto;
+    }
+    /* 聚焦時變綠色 */
+    canvas:focus {
+        border-color: #00cc00;
+        box-shadow: 0px 0px 15px rgba(0, 204, 0, 0.6);
+    }
+
+    #score-board {
+        font-size: 24px;
+        font-weight: bold;
+        color: #333;
+        margin: 10px 0;
+    }
+
+    .restart-btn {
+        margin-top: 20px;
+        padding: 12px 35px;
+        background-color: #333;
+        color: white;
+        font-size: 18px;
+        border: none;
+        border-radius: 5px;
+        cursor: pointer;
+        transition: background 0.2s;
+    }
+    .restart-btn:hover { background-color: #555; }
+    .restart-btn:active { transform: scale(0.98); }
+</style>
+</head>
+<body>
+
+    <h2>🐍 貪食蛇 VS 氣功怪獸</h2>
+    <p><b>操作說明：</b>請先點擊遊戲畫面，使用 ⬆️⬇️⬅️➡️ 方向鍵控制。<br>小心怪獸發出的藍色氣功！</p>
+    
+    <div id="score-board">分數: <span id="score">0</span></div>
+    <canvas id="gameCanvas" width="450" height="450" tabindex="0"></canvas>
+    <button class="restart-btn" onclick="resetGameBtn()">重新開始遊戲</button>
+
+    <script>
+        // --- 遊戲變數設定 ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+
+        const gridSize = 15; 
+        const tileCount = canvas.width / gridSize;
+        const monsterSize = 5; // 怪獸大小 5x5 格
+        
+        let velocityX = 0;
+        let velocityY = 0;
+        let score = 0;
+        let snake = [];
+        let tailLength = 5;
+        let appleX = 5;
+        let appleY = 5;
+        let isGameOver = false;
+        
+        // 怪獸狀態
+        let monsterX = 15;
+        let monsterY = 15;
+        let monsterImage = new Image();
+        let monsterLoaded = false; // 標記圖片是否載入成功
+        let monsterFacing = 1; 
+        let monsterDir = {x: 0, y: 0}; 
+        let blasts = []; // 氣功波陣列
+        
+        let gameInterval;
+        let monsterInterval;
+
+        // --- 遊戲初始化 (關鍵修改) ---
+        window.onload = function() {
+            // 1. 設定要載入的圖片檔名
+            // 程式會自動在同一個資料夾找這個檔案
+            monsterImage.src = 'monster.png';
+
+            // 2. 監聽圖片載入成功事件
+            monsterImage.onload = function() {
+                console.log("怪獸圖片載入成功！");
+                monsterLoaded = true;
+                startGame(); // 圖片載入好後才開始
+            };
+
+            // 3. 監聽圖片載入失敗事件 (備案)
+            monsterImage.onerror = function() {
+                console.log("找不到 monster.png，將使用預設紫色方塊");
+                monsterLoaded = false; // 標記失敗，會用紫色方塊代替
+                startGame(); // 雖然沒圖片，還是可以開始玩
+            };
+
+            canvas.addEventListener('keydown', keyDownEvent);
+        };
+        
+        function startGame() {
+             resetGame();
+             canvas.focus(); // 自動聚焦
+        }
+
+        function resetGameBtn() {
+            resetGame();
+            canvas.focus();
+        }
+
+        function resetGame() {
+            isGameOver = false;
+            snake = [];
+            blasts = []; 
+            tailLength = 3;
+            score = 0;
+            scoreElement.innerText = score;
+            velocityX = 0; 
+            velocityY = 0;
+            snake.push({x: 5, y: 10});
+            placeApple();
+            placeMonster();
+            
+            clearInterval(gameInterval);
+            clearInterval(monsterInterval);
+            // 調整速度：蛇稍微快一點 (12 FPS)
+            gameInterval = setInterval(gameLoop, 1000 / 12); 
+            // 怪獸移動頻率 (600ms)
+            monsterInterval = setInterval(moveMonster, 600); 
+        }
+
+        // --- 鍵盤控制 ---
+        function keyDownEvent(evt) {
+            if(isGameOver) return;
+            // 阻擋方向鍵捲動網頁
+            if([37, 38, 39, 40].indexOf(evt.keyCode) > -1) {
+                evt.preventDefault();
+            }
+            switch(evt.keyCode) {
+                case 37: if(velocityX !== 1) { velocityX = -1; velocityY = 0; } break;
+                case 38: if(velocityY !== 1) { velocityX = 0; velocityY = -1; } break;
+                case 39: if(velocityX !== -1) { velocityX = 1; velocityY = 0; } break;
+                case 40: if(velocityY !== -1) { velocityX = 0; velocityY = 1; } break;
+            }
+        }
+
+        // --- 怪獸AI與移動 ---
+        function moveMonster() {
+            if(isGameOver) return;
+            let dir = Math.floor(Math.random() * 4);
+            monsterDir = {x: 0, y: 0};
+            switch(dir) {
+                case 0: monsterY--; monsterDir.y = -1; break; 
+                case 1: monsterY++; monsterDir.y = 1;  break; 
+                case 2: monsterX--; monsterFacing = -1; monsterDir.x = -1; break; 
+                case 3: monsterX++; monsterFacing = 1;  monsterDir.x = 1;  break; 
+            }
+            // 穿牆
+            if (monsterX < 0) monsterX = tileCount - monsterSize;
+            if (monsterX > tileCount - monsterSize) monsterX = 0;
+            if (monsterY < 0) monsterY = tileCount - monsterSize;
+            if (monsterY > tileCount - monsterSize) monsterY = 0;
+
+            // 35%機率發射氣功
+            if (Math.random() < 0.35) shootBlast();
+        }
+
+        function shootBlast() {
+            let startX = monsterX + Math.floor(monsterSize / 2);
+            let startY = monsterY + Math.floor(monsterSize / 2);
+            let dx = monsterDir.x;
+            let dy = monsterDir.y;
+            if (dx === 0 && dy === 0) dy = 1; // 預設往下
+            blasts.push({x: startX, y: startY, dx: dx, dy: dy});
+        }
+
+        // --- 遊戲主迴圈 (繪圖與判定) ---
+        function gameLoop() {
+            if(isGameOver) return;
+
+            let headX = snake[snake.length - 1].x + velocityX;
+            let headY = snake[snake.length - 1].y + velocityY;
+
+            if (headX < 0) headX = tileCount - 1;
+            if (headX > tileCount - 1) headX = 0;
+            if (headY < 0) headY = tileCount - 1;
+            if (headY > tileCount - 1) headY = 0;
+            
+            ctx.fillStyle = '#222';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // 處理氣功波
+            for (let i = blasts.length - 1; i >= 0; i--) {
+                let b = blasts[i];
+                b.x += b.dx * 1.5; // 氣功飛得比蛇快一點
+                b.y += b.dy * 1.5;
+
+                // 繪製氣功特效
+                let blastScreenX = b.x * gridSize + gridSize/2;
+                let blastScreenY = b.y * gridSize + gridSize/2;
+                let gradient = ctx.createRadialGradient(blastScreenX, blastScreenY, 2, blastScreenX, blastScreenY, gridSize);
+                gradient.addColorStop(0, '#e6ffff');
+                gradient.addColorStop(0.4, '#00ffff');
+                gradient.addColorStop(1, 'rgba(0, 255, 255, 0)');
+
+                ctx.beginPath();
+                ctx.arc(blastScreenX, blastScreenY, gridSize, 0, Math.PI * 2);
+                ctx.fillStyle = gradient; 
+                ctx.fill();
+                
+                if (b.x < -5 || b.x >= tileCount+5 || b.y < -5 || b.y >= tileCount+5) {
+                    blasts.splice(i, 1);
+                    continue;
+                }
+                // 氣功碰撞判定 (較為寬鬆)
+                if (Math.abs(Math.floor(b.x) - headX) < 1 && Math.abs(Math.floor(b.y) - headY) < 1) { gameOver("被氣功打中了頭！"); return; }
+                for (let s of snake) {
+                    if (Math.abs(Math.floor(b.x) - s.x) < 1 && Math.abs(Math.floor(b.y) - s.y) < 1) { gameOver("蛇身被炸斷了！"); return; }
+                }
+            }
+
+            // 畫蘋果
+            ctx.fillStyle = '#ff3333';
+            ctx.beginPath();
+            ctx.arc(appleX * gridSize + gridSize/2, appleY * gridSize + gridSize/2, gridSize/2 - 1, 0, Math.PI*2);
+            ctx.fill();
+
+            // 畫怪獸 (核心修改：根據載入狀態決定畫什麼)
+            if (monsterLoaded) {
+                ctx.save();
+                let centerX = monsterX * gridSize + (gridSize * monsterSize) / 2;
+                let centerY = monsterY * gridSize + (gridSize * monsterSize) / 2;
+                ctx.translate(centerX, centerY);
+                ctx.scale(monsterFacing, 1);
+                ctx.drawImage(monsterImage, -gridSize * monsterSize / 2, -gridSize * monsterSize / 2, gridSize * monsterSize, gridSize * monsterSize);
+                ctx.restore();
+            } else {
+                // 如果找不到圖片，畫一個紫色問號方塊
+                ctx.fillStyle = '#9933ff';
+                ctx.fillRect(monsterX * gridSize, monsterY * gridSize, gridSize * monsterSize, gridSize * monsterSize);
+                ctx.fillStyle = '#fff';
+                ctx.font = '30px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText('?', monsterX * gridSize + gridSize*monsterSize/2, monsterY * gridSize + gridSize*monsterSize/2 + 10);
+            }
+
+            // 畫蛇
+            for (let i = 0; i < snake.length; i++) {
+                ctx.fillStyle = (i === snake.length - 1) ? '#4CAF50' : '#388E3C'; // 蛇頭顏色不同
+                ctx.fillRect(snake[i].x * gridSize + 1, snake[i].y * gridSize + 1, gridSize - 2, gridSize - 2);
+                if ((velocityX !== 0 || velocityY !== 0) && snake[i].x === headX && snake[i].y === headY) { gameOver("撞到自己了!"); return; }
+            }
+            
+            // 撞到怪獸本體判定
+            if (headX >= monsterX && headX < monsterX + monsterSize && headY >= monsterY && headY < monsterY + monsterSize) {
+                gameOver("被巨型怪獸吃掉了!");
+                return;
+            }
+
+            snake.push({x: headX, y: headY});
+            while (snake.length > tailLength) { snake.shift(); }
+
+            if (headX === appleX && headY === appleY) {
+                tailLength++;
+                score += 10;
+                scoreElement.innerText = score;
+                placeApple();
+            }
+        }
+        
+        function gameOver(message) {
+            isGameOver = true;
+            scoreElement.innerText = "Game Over: " + message;
+            clearInterval(gameInterval);
+            clearInterval(monsterInterval);
+        }
+        function placeApple() {
+            appleX = Math.floor(Math.random() * tileCount);
+            appleY = Math.floor(Math.random() * tileCount);
+        }
+        function placeMonster() {
+            monsterX = Math.floor(Math.random() * (tileCount - monsterSize));
+            monsterY = Math.floor(Math.random() * (tileCount - monsterSize));
+            monsterFacing = 1; 
+            monsterDir = {x: 0, y: 0};
+        }
+    </script>
+</body>
+</html>
